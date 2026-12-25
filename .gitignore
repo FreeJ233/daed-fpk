@@ -1,0 +1,9 @@
+*.fpk
+*.fpk.sha256
+*.deb
+fpk/app/bin/daed
+fpk/app/share/geoip.dat
+fpk/app/share/geosite.dat
+release-notes.md
+.DS_Store
+__pycache__/
