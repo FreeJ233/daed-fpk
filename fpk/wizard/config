@@ -1,0 +1,12 @@
+[
+  {
+    "stepTitle": "daed 运行设置",
+    "items": [
+      {
+        "type": "tips",
+        "label": "提示",
+        "helpText": "daed 的服务端口固定为 2023，订阅、路由、DNS 等配置都在 daed 的 Web 管理面板里完成（http://<NAS_IP>:2023）。规则数据保存在应用配置目录的 geoip.dat / geosite.dat，如需更新，停掉应用后替换即可。"
+      }
+    ]
+  }
+]
