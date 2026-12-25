@@ -1,0 +1,10 @@
+#!/bin/bash
+
+# daed 依赖内核 BTF / eBPF，安装前做一次基础检查，避免安装后无法启动。
+if [ ! -d /sys/kernel/btf ]; then
+    echo "当前内核缺少 BTF (/sys/kernel/btf)，daed 的 eBPF 功能无法运行，请更换支持 BTF 的内核。" > "${TRIM_TEMP_LOGFILE}"
+    exit 1
+fi
+
+echo "Kernel: $(uname -r), BTF: OK" >> "${TRIM_PKGVAR}/info.log" 2>/dev/null || true
+exit 0
