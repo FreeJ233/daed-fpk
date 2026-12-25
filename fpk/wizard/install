@@ -1,0 +1,12 @@
+[
+  {
+    "stepTitle": "安装说明",
+    "items": [
+      {
+        "type": "tips",
+        "label": "提示",
+        "helpText": "daed 是 dae 的图形化管理面板，需要内核 BTF/eBPF 支持并以 root 权限运行。安装后打开桌面图标（默认端口 2023），首次访问按提示创建管理员账号，再添加订阅与路由规则。如需停止服务，可在应用中心点「停止」，或通过 SSH 执行 /var/apps/daed/cmd/main stop。"
+      }
+    ]
+  }
+]
