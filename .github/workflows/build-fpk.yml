@@ -1,0 +1,208 @@
+name: Build daed FPK for fnOS
+
+on:
+  # 每天 UTC 22:00（北京时间 06:00）自动检测 daeuniverse/daed 是否发布新版本
+  schedule:
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+    inputs:
+      daed_version:
+        description: '上游 daed 版本 tag（例如 v2.1.1）；留空 = 自动检测最新版本，有新版本才构建'
+        required: false
+        default: ''
+        type: string
+      create_release:
+        description: '手动触发时是否创建 GitHub Release 并附带 .fpk'
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daed-fpk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: 检测上游版本
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      pkg_version: ${{ steps.detect.outputs.pkg_version }}
+      should_build: ${{ steps.detect.outputs.should_build }}
+      is_new: ${{ steps.detect.outputs.is_new }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect daed version
+        id: detect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.daed_version }}
+        run: python3 scripts/check_update.py
+
+  build:
+    name: Build ${{ matrix.platform }} (${{ matrix.arch }})
+    needs: detect
+    if: needs.detect.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            platform: arm
+          - arch: x86_64
+            platform: x86
+    env:
+      DAED_VERSION: ${{ needs.detect.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download upstream daed deb
+        run: |
+          set -euo pipefail
+          curl -fsSL -o daed.deb \
+            "https://github.com/daeuniverse/daed/releases/download/${DAED_VERSION}/installer-daed-linux-${{ matrix.arch }}.deb"
+          dpkg-deb -x daed.deb rootfs
+          ls -lh rootfs/usr/bin/daed rootfs/usr/share/daed/geoip.dat rootfs/usr/share/daed/geosite.dat
+
+      - name: Stage FPK project
+        run: |
+          set -euo pipefail
+          mkdir -p work/fpk
+          cp -r fpk/. work/fpk/
+          mkdir -p work/fpk/app/bin work/fpk/app/share work/fpk/app/ui/images
+          install -Dm755 rootfs/usr/bin/daed work/fpk/app/bin/daed
+          cp rootfs/usr/share/daed/geoip.dat work/fpk/app/share/geoip.dat
+          cp rootfs/usr/share/daed/geosite.dat work/fpk/app/share/geosite.dat
+          cp rootfs/usr/share/icons/hicolor/64x64/apps/daed.png work/fpk/app/ui/images/icon_64.png
+          cp rootfs/usr/share/icons/hicolor/256x256/apps/daed.png work/fpk/app/ui/images/icon_256.png
+          cp rootfs/usr/share/icons/hicolor/256x256/apps/daed.png work/fpk/ICON.PNG
+          cp rootfs/usr/share/icons/hicolor/256x256/apps/daed.png work/fpk/ICON_256.PNG
+
+      - name: Patch manifest
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(echo "${DAED_VERSION}" | sed 's/^v//')"
+          sed -i -E "s/^version[[:space:]]*=.*/version = ${PKG_VERSION}/" work/fpk/manifest
+          sed -i -E "s/^platform[[:space:]]*=.*/platform = ${{ matrix.platform }}/" work/fpk/manifest
+          sed -i -E "s/^distributor[[:space:]]*=.*/distributor = ${{ github.repository_owner }}/" work/fpk/manifest
+          sed -i -E "s/^distributor_url[[:space:]]*=.*/distributor_url = https:\/\/github.com\/${{ github.repository_owner }}\/${{ github.event.repository.name }}/" work/fpk/manifest
+          sed -i -E "s/^changelog[[:space:]]*=.*/changelog = 基于 daed ${DAED_VERSION} 上游发行包适配 fnOS（${{ matrix.platform }}）。/" work/fpk/manifest
+          cat work/fpk/manifest
+
+      - name: Install fnpack
+        id: fnpack
+        env:
+          FNPACK_KEY_B64: ${{ secrets.FNPACK_KEY_B64 }}
+          FNPACK_CERT_B64: ${{ secrets.FNPACK_CERT_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${FNPACK_KEY_B64:-}" ] && [ -n "${FNPACK_CERT_B64:-}" ]; then
+            curl -fsSL -o /tmp/fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
+            chmod +x /tmp/fnpack
+            mkdir -p signing
+            printf '%s' "${FNPACK_KEY_B64}" | base64 -d > signing/developer.key
+            printf '%s' "${FNPACK_CERT_B64}" | base64 -d > signing/developer.crt
+            chmod 600 signing/developer.key
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "已配置开发者证书，将使用 fnpack 1.3.4 签名打包"
+          else
+            curl -fsSL -o /tmp/fnpack https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64
+            chmod +x /tmp/fnpack
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "未配置 FNPACK_KEY_B64 / FNPACK_CERT_B64，产出无签名调试包"
+          fi
+          /tmp/fnpack --help
+
+      - name: Build FPK
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(echo "${DAED_VERSION}" | sed 's/^v//')"
+          if [ "${{ steps.fnpack.outputs.signed }}" = "true" ]; then
+            (cd work && /tmp/fnpack build -d fpk --key ../signing/developer.key --cert ../signing/developer.crt)
+          else
+            (cd work && /tmp/fnpack build -d fpk)
+          fi
+          FPK_NAME="daed-${{ matrix.platform }}-${PKG_VERSION}.fpk"
+          mv work/daed.fpk "${FPK_NAME}"
+          sha256sum "${FPK_NAME}" > "${FPK_NAME}.sha256"
+          ls -lh "${FPK_NAME}" "${FPK_NAME}.sha256"
+
+      - name: Clean signing material
+        if: always()
+        run: rm -rf signing
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daed-fpk-${{ matrix.platform }}
+          path: |
+            daed-*.fpk
+            daed-*.fpk.sha256
+          if-no-files-found: error
+
+  publish:
+    name: 更新日志并发布 Release
+    needs: [detect, build]
+    if: >-
+      always() &&
+      needs.detect.outputs.should_build == 'true' &&
+      needs.build.result == 'success' &&
+      (github.event_name == 'schedule' ||
+       startsWith(github.ref, 'refs/tags/') ||
+       (github.event_name == 'workflow_dispatch' && inputs.create_release))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate changelog & release notes
+        env:
+          PKG_VERSION: ${{ needs.detect.outputs.pkg_version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/update_changelog.py --version "${PKG_VERSION}"
+
+      - name: Commit manifest & changelog
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add fpk/manifest CHANGELOG.md
+            git commit -m "chore: sync daed ${{ needs.detect.outputs.version }} (fpk ${{ needs.detect.outputs.pkg_version }})"
+            git push origin "HEAD:${{ github.event.repository.default_branch }}"
+          else
+            echo "manifest 与 CHANGELOG 无变化，无需提交"
+          fi
+
+      - name: Create / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.detect.outputs.pkg_version }}
+          name: daed ${{ needs.detect.outputs.version }} · fnOS FPK
+          body_path: release-notes.md
+          files: |
+            dist/*.fpk
+            dist/*.sha256
+            release-notes.md
