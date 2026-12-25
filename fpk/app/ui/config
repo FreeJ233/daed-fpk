@@ -1,0 +1,13 @@
+{
+    ".url": {
+        "daed.Application": {
+            "title": "daed",
+            "icon": "images/icon_{0}.png",
+            "type": "url",
+            "protocol": "http",
+            "port": "2023",
+            "url": "/",
+            "allUsers": false
+        }
+    }
+}
