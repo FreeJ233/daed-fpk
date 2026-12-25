@@ -1,0 +1,113 @@
+#!/bin/bash
+
+DAED="${TRIM_APPDEST}/bin/daed"
+CONF_DIR="${TRIM_PKGETC}"
+ASSET_DIR="${TRIM_APPDEST}/share"
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+
+mkdir -p "${CONF_DIR}" "${TRIM_PKGVAR}"
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+ensure_assets() {
+    for name in geoip.dat geosite.dat; do
+        if [ ! -s "${CONF_DIR}/${name}" ]; then
+            if [ -s "${ASSET_DIR}/${name}" ]; then
+                cp -f "${ASSET_DIR}/${name}" "${CONF_DIR}/${name}"
+                log_msg "Copied ${name} to ${CONF_DIR}"
+            else
+                echo "缺少规则数据文件 ${name}，请检查安装包是否完整。" > "${TRIM_TEMP_LOGFILE}"
+                return 1
+            fi
+        fi
+    done
+    return 0
+}
+
+pid_alive() {
+    local pid="$1"
+    [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+}
+
+status() {
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if pid_alive "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 1
+}
+
+start_process() {
+    if status; then
+        return 0
+    fi
+
+    if [ ! -x "${DAED}" ]; then
+        echo "找不到 daed 可执行文件：${DAED}" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+
+    ensure_assets || return 1
+
+    export DAE_LOCATION_ASSET="${CONF_DIR}"
+    log_msg "Starting daed (config: ${CONF_DIR}, port: 2023) ..."
+    nohup "${DAED}" run -c "${CONF_DIR}/" >> "${LOG_FILE}" 2>&1 &
+    local pid=$!
+    printf "%s" "${pid}" > "${PID_FILE}"
+
+    sleep 1
+    if ! pid_alive "${pid}"; then
+        rm -f "${PID_FILE}"
+        echo "daed 启动失败，请查看日志：${LOG_FILE}" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+    return 0
+}
+
+stop_process() {
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if pid_alive "${pid}"; then
+            log_msg "Stopping daed (pid=${pid}) ..."
+            kill -TERM "${pid}" >> "${LOG_FILE}" 2>&1
+            local count=0
+            while pid_alive "${pid}" && [ "${count}" -lt 10 ]; do
+                sleep 1
+                count=$((count + 1))
+            done
+            if pid_alive "${pid}"; then
+                kill -KILL "${pid}" >> "${LOG_FILE}" 2>&1
+                sleep 1
+            fi
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 0
+}
+
+case "$1" in
+    start)
+        start_process
+        ;;
+    stop)
+        stop_process
+        ;;
+    status)
+        if status; then
+            exit 0
+        else
+            exit 3
+        fi
+        ;;
+    *)
+        exit 1
+        ;;
+esac
