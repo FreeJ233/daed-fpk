@@ -18,7 +18,7 @@
 
 - 设备内核 ≥ 5.17，且开启 eBPF / BTF（`/sys/kernel/btf` 存在）。安装脚本 `cmd/install_init` 会先检查 BTF。
 - daed 需要以 **root** 权限运行（挂载 eBPF/TC 程序），因此 `fpk/config/privilege` 设置为 `run-as: root`。
-- 默认 Web 管理端口：`2023`（与 fnOS 管理端口 5000/5001 不冲突）。
+- 默认 Web 管理端口：`2023`（与 fnOS 管理端口 5666/5667 不冲突）。
 
 ## 仓库结构
 
