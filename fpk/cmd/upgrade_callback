@@ -1,0 +1,10 @@
+#!/bin/bash
+
+mkdir -p "${TRIM_PKGETC}" "${TRIM_PKGVAR}"
+chmod 755 "${TRIM_APPDEST}/bin/daed" 2>/dev/null || true
+for name in geoip.dat geosite.dat; do
+    if [ ! -s "${TRIM_PKGETC}/${name}" ] && [ -s "${TRIM_APPDEST}/share/${name}" ]; then
+        cp -f "${TRIM_APPDEST}/share/${name}" "${TRIM_PKGETC}/${name}"
+    fi
+done
+exit 0
